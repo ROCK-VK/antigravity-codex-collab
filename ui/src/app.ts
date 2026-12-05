@@ -136,8 +136,12 @@ const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled', 'interrupte
 
 const app = new App({ name: 'codex-collab', version: '1.1.0' }, {});
 
+let localLangFallback: Lang | null = null;
+
 function currentLang(): Lang {
-  return state?.config.language === 'en' ? 'en' : 'zh-CN';
+  const serverLang = state?.config.language;
+  if (serverLang === 'en' || serverLang === 'zh-CN') return serverLang;
+  return localLangFallback || 'zh-CN';
 }
 
 function tx(): TextPack {
@@ -1282,8 +1286,16 @@ function bindMainEvents(): void {
 
   document.getElementById('btn-toggle-lang')?.addEventListener('click', async () => {
     const nextLang: Lang = currentLang() === 'en' ? 'zh-CN' : 'en';
+    localLangFallback = nextLang;
+    renderMain();
+    if (modalOpen || followUpTaskId) {
+      renderModal();
+    }
     const ok = await callUiTool('ui_save_config', { language: nextLang });
     if (ok) {
+      if (ok.config.language === nextLang) {
+        localLangFallback = null;
+      }
       setNotice(tx().msgLangSwitched, 2200);
       renderMain();
       if (modalOpen || followUpTaskId) {

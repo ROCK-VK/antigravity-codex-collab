@@ -544,6 +544,10 @@ class RuntimeAndMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('config', panel_call.structured_content)
             self.assertIn('official', panel_call.structured_content)
 
+            lang_call = await session.call_tool('ui_save_config', {'language': 'en'})
+            self.assertFalse(lang_call.is_error)
+            self.assertEqual(lang_call.structured_content['config']['language'], 'en')
+
     def test_self_contained_export_has_no_hardcoded_paths(self):
         import importlib.util
         repo_root = Path(__file__).resolve().parents[1]
