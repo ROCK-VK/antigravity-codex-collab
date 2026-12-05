@@ -4,7 +4,7 @@
 
 # Antigravity × Codex 协作插件 (`codex-collab`)
 
-**单 Google AI Pro 账号 + ChatGPT Plus（OpenAI Codex）的 Antigravity 原生自适应多模型协作插件**
+**适配 Google Antigravity（Free / Pro / Ultra）与 OpenAI Codex（Plus / Pro / Team / Enterprise 等全订阅）的原生自适应多模型协作插件**
 
 **简体中文** | [English](README.en.md)
 
@@ -18,20 +18,21 @@
 
 ## 这是什么？
 
-**`codex-collab`** 是一款直接运行在 **Google Antigravity** 内部（左侧栏 / 对话辅助面板）的原生插件与 MCP App。它把你现有的 **Google AI Pro（Antigravity）** 与 **ChatGPT Plus（OpenAI Codex）** 两条订阅额度无缝整合到同一个项目工作区中，实现：
+**`codex-collab`** 是一款直接运行在 **Google Antigravity** 内部（对话右侧面板 / 左侧栏）的原生插件与 MCP App。它把你现有的 **Google Antigravity（Free / Pro / Ultra）** 与 **OpenAI Codex（ChatGPT Free / Go / Plus / Pro / Pro Max / Team / Business / Enterprise / Edu）** 两条官方订阅额度无缝整合到同一个项目工作区中，实现：
 
+- **全订阅动态额度看板**：自动识别你的真实订阅计划并按实际返回的窗口动态展示（支持 1h / 5h / 日 / 周 / 月窗口、**ChatGPT Pro 等无 5 小时窗口套餐**、Unlimited 无固定窗口与 Credits 余额），不再强行显示假的 5 小时进度条。
+- **内置中 / 英文双语界面一键切换**：面板顶栏提供 `EN` / `中文` 快捷按钮，一键切换完整中文或英文面板并自动持久化保存。
 - **零配置自适应三层分工**：根据你在 Antigravity 选择的模型自动路由——日常问答与极小修改由主大脑自理，步骤明确的常规活由轻量模型（Hydrogen）承接，疑难 Bug、跨文件重构与独立代码审查强制委派 Codex（`gpt-6.2-sol`）攻坚。
 - **直接本工作区协作**：不创建多余的 Git Worktree 副本、无需手动“应用补丁”，Codex / Hydrogen 直接读写你当前项目文件夹（含未提交的新代码），改完编辑器立刻可见。
 - **不污染 Codex 客户端 + Markdown 本地对话存档**：默认使用 Codex 官方临时会话（`ephemeral=True`），不往 Codex App 聊天列表里堆砌记录；所有轮次的**指令 / 过程说明 / 模型回复**自动存档在本地插件面板，以 Markdown 富文本展示，且支持点击 `[文件名:行号]` 直接跳转打开代码文件或定位所在文件夹。
-- **双平台 5 小时 / 周额度实时看板**：一屏查看 Google AI Pro 与 ChatGPT Plus 的 5 小时剩余额度、周剩余额度与各自重置倒计时。
 - **零 API Key、零硬编码路径、开箱即用**：完全复用本机官方客户端登录态，首次运行自动准备独立 Python 虚拟环境。
 
 ---
 
 ## 界面预览
 
-### 1. 主面板：双平台额度看板 + 任务记录 + Markdown 对话存档
-支持实时展示双平台 5h / 周额度与重置倒计时，对话记录中仅保留清爽的「指令」「过程说明」「模型回复」，完整渲染 Markdown 格式与可点击的文件跳转芯片：
+### 1. 主面板：全订阅动态额度看板 + 双语切换 + Markdown 对话存档
+支持自动识别订阅计划并动态展示实际额度窗口与重置倒计时，右上角一键切换中 / 英文界面；对话记录中仅保留清爽的「指令」「过程说明」「模型回复」，完整渲染 Markdown 格式与可点击的文件跳转芯片：
 
 ![任务记录与 Markdown 对话存档](docs/panel-tasks.png)
 
@@ -50,24 +51,7 @@
 
 本插件参考了 Google Antigravity 原生 **Orchestrator（规划者 + Hydrogen 执行者 + 摩擦回退）** 机制与主流开源多模型协作实践（如 `oh-my-opencode`、跨厂商交叉 Code Review），将研发任务划分为清晰的三层：
 
-```mermaid
-flowchart TD
-    U[用户在 Antigravity 发起任务] --> C{自动协作总开关<br/>是否开启?}
-    C -- 已关闭 --> M0[当前 Antigravity 模型自行处理]
-    C -- 已开启 --> T{判断任务类型与复杂度}
-
-    T -- 问答 / 方案讨论 / 20行内微调<br/>前端样式微调 / 最终验收 --> M1[主大脑直接处理<br/>零子进程开销 · 上下文最全]
-
-    T -- 简单常规活<br/>simple / docs / test --> H{当前 Antigravity 所选模型}
-    H -- Orchestrator 系列<br/>Neon / Carbon --> H1[Antigravity 原生自动处理<br/>内部无缝切 Hydrogen]
-    H -- 任意单独模型<br/>Gemini Neon / Claude Opus 等 --> H2[经本机 agy acp 派发<br/>使用面板配置的简单任务模型]
-
-    T -- 查Bug / 修Bug / 复杂开发<br/>跨文件重构 / 架构 / 代码审查 --> X[强制委派 Codex<br/>GPT-6.2-Sol 直接本工作区攻坚]
-
-    H2 -- 执行失败 --> X
-    M1 -- 连改 1~2 轮未解决 --> X
-    X --> R[主大脑复核结果与测试证据后汇报]
-```
+![自适应三层多模型协作架构](docs/architecture-zh.png)
 
 ### 详细路由对照表
 
@@ -84,12 +68,12 @@ flowchart TD
 
 ---
 
-## 前置条件
+## 前置条件与订阅支持
 
 使用本插件前，请确保本机已满足以下 3 项（**不需要配置任何 API Key**）：
 
-1. 已安装并登录官方 **Google Antigravity**（App 及 `agy` CLI）。
-2. 已安装并登录官方 **OpenAI Codex** 客户端（ChatGPT Plus / Pro 账号）。
+1. 已安装并登录官方 **Google Antigravity**（App 及 `agy` CLI）——支持 **Free / Google AI Pro / Google AI Ultra** 等所有官方订阅档位。
+2. 已安装并登录官方 **OpenAI Codex** 客户端——支持 **ChatGPT Free / Go / Plus / Pro / Pro Lite / Pro Max / Team / Business / Enterprise / Edu** 全系列订阅，自动适配有无 5 小时窗口、纯周额度、Unlimited 或 Credits 计费方式。
 3. 本机已安装 [`uv`](https://docs.astral.sh/uv/)（推荐，秒级建环境）或 **Python 3.11+**。
 
 ---
@@ -124,7 +108,7 @@ agy plugin install ./antigravity-codex-collab
 ### 1. 打开控制面板与查看额度
 - **推荐方式**：在 Antigravity 对话界面点击**右上角的「切换侧面板」**，然后在侧面板里打开 **「Codex 协作」**；
 - 也可以在 Antigravity **左侧边栏**（全局大视图）点击 **「Codex 协作」**，或在对话中直接输入：`打开 Codex 协作面板`。
-- 点击顶栏 **「刷新额度」** 即可同时拉取 Google AI Pro 与 ChatGPT Plus 的最新模型目录、5 小时额度、周额度及重置倒计时。
+- 点击顶栏 **「刷新额度」** 即可同时拉取 Google Antigravity 与 OpenAI Codex 的最新模型目录、套餐名称及所有有效额度窗口与重置倒计时；点击顶栏 **`EN` / `中文`** 按钮可随时切换面板语言。
 
 ### 2. 配置你喜欢的模型与思考强度
 切到 **「模型与设置」** 标签：

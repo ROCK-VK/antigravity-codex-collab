@@ -88,7 +88,8 @@ export function toFileUri(localPath: string): string {
   return joined.startsWith('/') ? `file://${joined}` : `file:///${joined}`;
 }
 
-function renderInline(raw: string, workspace?: string): string {
+function renderInline(raw: string, workspace?: string, lang: 'zh-CN' | 'en' = 'zh-CN'): string {
+  const isEn = lang === 'en';
   const codeTokens: string[] = [];
   let text = raw.replace(/`([^`\n]+)`/g, (_m, code) => {
     const idx = codeTokens.length;
@@ -101,14 +102,18 @@ function renderInline(raw: string, workspace?: string): string {
     const trimmedHref = href.trim();
     const idx = linkTokens.length;
     if (/^https?:\/\//i.test(trimmedHref)) {
+      const extTip = isEn ? `Open link in browser: ${trimmedHref}` : `在浏览器打开链接：${trimmedHref}`;
       linkTokens.push(
-        `<a class="md-ext-link" href="#" data-ext-url="${escHtml(trimmedHref)}" title="在浏览器打开链接：${escHtml(trimmedHref)}">${escHtml(label)}</a>`
+        `<a class="md-ext-link" href="#" data-ext-url="${escHtml(trimmedHref)}" title="${escHtml(extTip)}">${escHtml(label)}</a>`
       );
       return `\u0000LINK${idx}\u0000`;
     }
     const parsed = parseLocalTarget(trimmedHref, workspace);
     if (parsed) {
-      const tip = `点击打开文件（Ctrl+点击 或全局面板点击在文件夹中定位）：${parsed.path}${parsed.line ? `:${parsed.line}` : ''}`;
+      const targetStr = `${parsed.path}${parsed.line ? `:${parsed.line}` : ''}`;
+      const tip = isEn
+        ? `Click to open file (Ctrl+Click to reveal in folder): ${targetStr}`
+        : `点击打开文件（Ctrl+点击 或全局面板点击在文件夹中定位）：${targetStr}`;
       linkTokens.push(
         `<a class="md-file-link" href="#" data-file-path="${escHtml(parsed.path)}" data-line="${escHtml(parsed.line)}" title="${escHtml(tip)}">${escHtml(label)}</a>`
       );
@@ -139,7 +144,7 @@ function isTableSeparator(line: string): boolean {
   return /^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(trimmed);
 }
 
-export function renderMarkdown(raw: string, workspace?: string): string {
+export function renderMarkdown(raw: string, workspace?: string, lang: 'zh-CN' | 'en' = 'zh-CN'): string {
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
   const html: string[] = [];
   let i = 0;
@@ -178,7 +183,7 @@ export function renderMarkdown(raw: string, workspace?: string): string {
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
     if (heading) {
       const level = Math.min(4, heading[1].length);
-      html.push(`<div class="md-h md-h${level}">${renderInline(heading[2], workspace)}</div>`);
+      html.push(`<div class="md-h md-h${level}">${renderInline(heading[2], workspace, lang)}</div>`);
       i += 1;
       continue;
     }
@@ -190,7 +195,7 @@ export function renderMarkdown(raw: string, workspace?: string): string {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i += 1;
       }
-      html.push(`<blockquote class="md-quote">${renderMarkdown(quoteLines.join('\n'), workspace)}</blockquote>`);
+      html.push(`<blockquote class="md-quote">${renderMarkdown(quoteLines.join('\n'), workspace, lang)}</blockquote>`);
       continue;
     }
 
@@ -203,9 +208,9 @@ export function renderMarkdown(raw: string, workspace?: string): string {
         bodyRows.push(splitTableRow(lines[i]));
         i += 1;
       }
-      const th = headers.map((c) => `<th>${renderInline(c, workspace)}</th>`).join('');
+      const th = headers.map((c) => `<th>${renderInline(c, workspace, lang)}</th>`).join('');
       const trs = bodyRows.map((row) =>
-        `<tr>${headers.map((_, idx) => `<td>${renderInline(row[idx] || '', workspace)}</td>`).join('')}</tr>`
+        `<tr>${headers.map((_, idx) => `<td>${renderInline(row[idx] || '', workspace, lang)}</td>`).join('')}</tr>`
       ).join('');
       html.push(`<div class="md-table-wrap"><table class="md-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></div>`);
       continue;
@@ -215,7 +220,7 @@ export function renderMarkdown(raw: string, workspace?: string): string {
     if (/^\s*[-*+]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*+]\s+/, ''), workspace)}</li>`);
+        items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*+]\s+/, ''), workspace, lang)}</li>`);
         i += 1;
       }
       html.push(`<ul class="md-list">${items.join('')}</ul>`);
@@ -226,7 +231,7 @@ export function renderMarkdown(raw: string, workspace?: string): string {
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ''), workspace)}</li>`);
+        items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ''), workspace, lang)}</li>`);
         i += 1;
       }
       html.push(`<ol class="md-list">${items.join('')}</ol>`);
@@ -249,7 +254,7 @@ export function renderMarkdown(raw: string, workspace?: string): string {
       paraLines.push(lines[i]);
       i += 1;
     }
-    html.push(`<p class="md-p">${paraLines.map((l) => renderInline(l, workspace)).join('<br />')}</p>`);
+    html.push(`<p class="md-p">${paraLines.map((l) => renderInline(l, workspace, lang)).join('<br />')}</p>`);
   }
 
   return `<div class="md-body">${html.join('')}</div>`;

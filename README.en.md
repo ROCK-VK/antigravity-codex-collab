@@ -4,7 +4,7 @@
 
 # Antigravity × Codex Collab Plugin (`codex-collab`)
 
-**Adaptive multi-model collaboration plugin for Google Antigravity (Google AI Pro) + OpenAI Codex (ChatGPT Plus)**
+**Adaptive multi-model collaboration plugin for Google Antigravity (Free / Pro / Ultra) + OpenAI Codex (Plus / Pro / Team / Enterprise & all tiers)**
 
 [简体中文](README.md) | **English**
 
@@ -18,31 +18,32 @@
 
 ## Overview
 
-**`codex-collab`** is a native **Google Antigravity** plugin and MCP App that runs directly inside Antigravity's sidebar and conversation auxiliary pane. It pairs your existing **Google AI Pro (Antigravity)** and **ChatGPT Plus (OpenAI Codex)** subscriptions inside the same project workspace—with **zero API keys required**:
+**`codex-collab`** is a native **Google Antigravity** plugin and MCP App that runs directly inside Antigravity's conversation side panel and left sidebar. It unifies your existing **Google Antigravity (Free / Pro / Ultra)** and **OpenAI Codex (ChatGPT Free / Go / Plus / Pro / Pro Max / Team / Business / Enterprise / Edu)** subscriptions inside the same live workspace—with **zero API keys required**:
 
+- **All-Subscription Dynamic Quota Dashboard**: Automatically detects your real subscription tier and renders only the actual quota windows reported by official APIs (`1h` / `5h` / `daily` / `weekly` / `monthly`, **ChatGPT Pro weekly-only without fake 5h bars**, Unlimited tiers, and Credits balances).
+- **Built-In Bilingual UI (`EN / 中文`)**: Toggle the entire plugin panel between English and Simplified Chinese with one click in the top bar (persisted automatically).
 - **Zero-Config Adaptive 3-Tier Routing**: Automatically adapts to whichever model you pick in Antigravity—Q&A and tiny edits stay in the main brain, routine tasks route to lightweight Hydrogen, and deep debugging, multi-file refactoring, and independent cross-vendor code reviews are delegated to Codex (`gpt-6.2-sol`).
 - **Direct Workspace Collaboration**: No extra Git worktrees or manual "apply patch" steps. Codex and Hydrogen read and edit your live project directory directly (including uncommitted files), with changes immediately visible in your editor.
-- **No Codex History Pollution + Markdown Local Transcripts**: Uses official Codex ephemeral threads (`ephemeral=True`) by default so your Codex App sidebar stays clean, while archiving every turn's **Prompt / Commentary / Final Reply** locally with rich Markdown rendering and clickable `[file:line]` jump links.
-- **Live Dual-Platform Quota Dashboard**: Monitor 5-hour and weekly remaining quotas plus reset countdowns for both Google AI Pro and ChatGPT Plus in one place.
+- **No Codex History Pollution + Markdown Local Transcripts**: Uses official Codex ephemeral threads (`ephemeral=True`) by default so your Codex App sidebar stays clean, while archiving every turn's **Prompt / Commentary / Model Reply** locally with rich Markdown rendering and clickable `[file:line]` jump links.
 - **Self-Contained & Portable**: Powered by Antigravity's built-in `agy-node` + `${PLUGIN_ROOT}` launcher. On first run it automatically bootstraps an isolated Python virtual environment in `${PLUGIN_DATA}/venv` via `uv` (or Python 3.11+).
 
 ---
 
 ## Screenshots
 
-### 1. Dashboard: Dual Quotas, Task History & Markdown Transcripts
-Displays 5-hour / weekly quotas and clean transcripts (**Prompt**, **Commentary**, **Model Reply**) with rich Markdown and clickable file jump chips:
+### 1. Dashboard: All-Tier Dynamic Quotas, Bilingual Toggle & Markdown Transcripts
+Automatically adapts quota cards to your subscription (e.g., **ChatGPT Pro** weekly-only without fabricating a 5-hour window), includes a one-click `中文 / EN` toggle, and renders clean transcripts (**Prompt**, **Commentary**, **Model Reply**) with Markdown and clickable file jump chips:
 
-![Task history and Markdown transcript](docs/panel-tasks.png)
+![Task history and Markdown transcript](docs/panel-tasks-en.png)
 
 ### 2. Models & Settings
 Configure Codex model & reasoning effort (`low`–`ultra`), lightweight task model & `thought_level` (`low`–`xhigh`), permissions, timeout, and the ephemeral history toggle:
 
-![Models and settings panel](docs/panel-settings.png)
+![Models and settings panel](docs/panel-settings-en.png)
 
-### 3. Routing Table & Local Diagnostics
+### 3. Routing Matrix & Local Diagnostics
 
-![3-tier routing table and environment](docs/panel-routing.png)
+![3-tier routing table and environment](docs/panel-routing-en.png)
 
 ---
 
@@ -50,24 +51,7 @@ Configure Codex model & reasoning effort (`low`–`ultra`), lightweight task mod
 
 Inspired by Google Antigravity's native **Orchestrator** (Planner + Hydrogen Executor + friction fallback) and community multi-model coding workflows (e.g., `oh-my-opencode` and cross-vendor code review), work is automatically divided across three tiers:
 
-```mermaid
-flowchart TD
-    U[User Request in Antigravity] --> C{Auto-Collab Toggle<br/>Enabled?}
-    C -- Off --> M0[Handled directly by active Antigravity model]
-    C -- On --> T{Classify Task Complexity}
-
-    T -- Q&A / Planning / Tiny edit <= 20 lines<br/>Minor UI tweaks / Final review --> M1[Main Brain Directly<br/>Zero subprocess overhead]
-
-    T -- Routine work<br/>simple / docs / test --> H{Active Antigravity Model}
-    H -- Orchestrator Series<br/>Neon / Carbon --> H1[Native Antigravity Handling<br/>Built-in Hydrogen switching]
-    H -- Any Standalone Model<br/>Gemini Neon / Claude Opus etc. --> H2[Local agy acp Delegation<br/>Configured simple model]
-
-    T -- Bug fix / Complex feature<br/>Multi-file refactor / Architecture / Review --> X[Mandatory Codex Delegation<br/>GPT-6.2-Sol in direct workspace]
-
-    H2 -- Execution fails --> X
-    M1 -- Unresolved after 1-2 tries --> X
-    X --> R[Main Brain verifies results & tests]
-```
+![Adaptive 3-Tier Collaboration Architecture](docs/architecture-en.png)
 
 ### Routing Matrix
 
@@ -84,12 +68,12 @@ flowchart TD
 
 ---
 
-## Prerequisites
+## Prerequisites & Supported Subscriptions
 
 No API keys are needed—just official local sign-ins:
 
-1. **Google Antigravity** (App & `agy` CLI) installed and signed in.
-2. **OpenAI Codex** desktop/CLI installed and signed in with ChatGPT Plus / Pro.
+1. **Google Antigravity** (App & `agy` CLI) installed and signed in — supports **Free / Google AI Pro / Google AI Ultra** and all official quota groups.
+2. **OpenAI Codex** desktop/CLI installed and signed in — supports **ChatGPT Free / Go / Plus / Pro / Pro Lite / Pro Max / Team / Business / Enterprise / Edu** (automatically handles weekly-only plans like ChatGPT Pro, Unlimited tiers, and Credits balances).
 3. [`uv`](https://docs.astral.sh/uv/) (recommended) or **Python 3.11+**.
 
 ---
@@ -121,14 +105,14 @@ agy plugin install ./antigravity-codex-collab
 
 ## Usage Guide
 
-1. **Open the Panel & Check Quotas**: In an Antigravity conversation, click **Toggle Side Panel** in the top-right corner and open **Codex 协作** (or open it from the left sidebar / ask *"open the Codex Collab panel"* in chat). Click **刷新额度 (Refresh Quotas)** to probe live 5-hour and weekly windows for both Google AI Pro and ChatGPT Plus.
-2. **Pick Models & Thinking Effort**: In **模型与设置 (Models & Settings)**, choose your preferred Codex model & reasoning effort (`low`–`ultra`) and simple-task model & `thought_level` (`low`–`xhigh`). Changes save automatically.
+1. **Open the Panel, Switch Language & Check Quotas**: In an Antigravity conversation, click **Toggle Side Panel** in the top-right corner and open **Codex 协作** (or open it from the left sidebar / ask *"open the Codex Collab panel"* in chat). Click **`EN`** in the top bar to switch the UI to English (saved automatically), and click **Refresh Quotas** to probe live plans, windows, and reset countdowns across both platforms.
+2. **Pick Models & Thinking Effort**: In **Models & Settings**, choose your preferred Codex model & reasoning effort (`low`–`ultra`) and routine-task model & `thought_level` (`low`–`xhigh`). Changes save automatically.
 3. **Collaborate Naturally**: Just describe your task in chat—bug fixes, complex refactors, and reviews automatically delegate to Codex while returning verified results to Antigravity.
 4. **Read Markdown Transcripts & Jump to Files**:
-   - View clean Markdown-rendered replies in **对话记录 (Transcript)** and **执行结果 (Result)**;
+   - View clean Markdown-rendered replies in **Transcript** and **Result**;
    - **Click** any `[file:line]` chip to open it in Antigravity's side pane (or automatically reveal it in Explorer/Finder from global views);
    - **`Ctrl+Click`** (or click the workspace path) to open the containing folder directly;
-   - Use **继续会话 (Follow Up)** to continue iterating on a completed task.
+   - Use **Follow Up** to continue iterating on a completed task.
 
 ---
 

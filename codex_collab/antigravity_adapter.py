@@ -44,7 +44,8 @@ def quota_from_usage(envelope, model):
     windows = []
     groups_summary = []
     if envelope.get('status') == 'SUCCESS':
-        for section in envelope.get('command', {}).get('data', {}).get('groups', []):
+        data = envelope.get('command', {}).get('data', {}) or {}
+        for section in data.get('groups', []):
             parsed_buckets = []
             for bucket in section.get('buckets', []):
                 fraction = bucket.get('remaining_fraction')
@@ -63,6 +64,12 @@ def quota_from_usage(envelope, model):
                     window_kind = '5h'
                 elif raw_window == 'weekly' or bucket_id.endswith('-weekly'):
                     window_kind = 'weekly'
+                elif raw_window in {'daily', '1d', '24h'} or bucket_id.endswith('-daily'):
+                    window_kind = 'daily'
+                elif raw_window in {'monthly', '30d'} or bucket_id.endswith('-monthly'):
+                    window_kind = 'monthly'
+                elif raw_window in {'1h', 'hourly'} or bucket_id.endswith('-1h'):
+                    window_kind = '1h'
                 else:
                     window_kind = raw_window or bucket_id
                 remaining = round(fraction * 100, 2)
@@ -79,8 +86,12 @@ def quota_from_usage(envelope, model):
                     windows.append(entry)
             if parsed_buckets:
                 groups_summary.append({'name': section.get('name') or '', 'buckets': parsed_buckets})
+        # Fallback for tiers (e.g. Google AI Ultra / Enterprise / Free) whose bucket IDs use different prefixes.
+        if not windows and groups_summary:
+            windows = list(groups_summary[0]['buckets'])
     return {
         'connected': True if envelope.get('status') == 'SUCCESS' else None,
+        'plan_label': 'Google Antigravity',
         'remaining': min((window['remaining'] for window in windows), default=None),
         'windows': windows,
         'groups': groups_summary,
@@ -312,6 +323,7 @@ class AntigravityAdapter:
         if merged.get('connected') is None and quota_info.get('connected') is not None:
             merged['connected'] = quota_info['connected']
         merged['remaining'] = quota_info.get('remaining')
+        merged['plan_label'] = quota_info.get('plan_label') or 'Google Antigravity'
         merged['windows'] = quota_info.get('windows', [])
         merged['groups'] = quota_info.get('groups', [])
         return merged

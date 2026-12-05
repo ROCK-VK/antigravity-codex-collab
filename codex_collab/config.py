@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 
 Mode = Literal['auto']
+Language = Literal['zh-CN', 'en']
 CodexAccess = Literal['read-only', 'workspace', 'full']
 SimpleAccess = Literal['read-only', 'full']
 _CODEX_EXECUTORS = frozenset({'codex', 'sol'})
@@ -56,6 +57,7 @@ FALLBACK_CATALOG = {
 class CollabConfig(BaseModel):
     enabled: bool = True
     mode: Mode = 'auto'
+    language: Language = 'zh-CN'
     codex_model: str = Field(default='gpt-6.2-sol', min_length=1, max_length=100)
     codex_effort: str = Field(default='high', min_length=1, max_length=40)
     codex_access: CodexAccess = 'full'
@@ -67,6 +69,14 @@ class CollabConfig(BaseModel):
     default_workspace: str = ''
     complex_types: list[str] = Field(default_factory=lambda: ['bug', 'complex', 'architecture', 'review', 'refactor'])
     simple_types: list[str] = Field(default_factory=lambda: ['simple', 'docs', 'test'])
+
+    @field_validator('language', mode='before')
+    @classmethod
+    def _normalize_language(cls, value: object) -> str:
+        raw = str(value or '').strip().lower()
+        if raw.startswith('en'):
+            return 'en'
+        return 'zh-CN'
 
     @field_validator('mode', mode='before')
     @classmethod

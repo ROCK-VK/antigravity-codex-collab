@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-collab"
-version = "1.0.0"
-description = "Antigravity native adaptive multi-model collaboration plugin pairing Google AI Pro (Antigravity) with ChatGPT Plus (Codex)."
+version = "1.1.0"
+description = "Antigravity native adaptive multi-model collaboration plugin pairing Google Antigravity (Free/Pro/Ultra) with OpenAI Codex (Plus/Pro/Team/Enterprise)."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

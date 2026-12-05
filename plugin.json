@@ -1,7 +1,7 @@
 {
   "name": "codex-collab",
   "displayName": "Codex 协作",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": {
     "name": "ROCK-VK",
     "url": "https://github.com/ROCK-VK"
@@ -11,11 +11,11 @@
     "type": "git",
     "url": "https://github.com/ROCK-VK/antigravity-codex-collab"
   },
-  "description": "单 Google Pro 账号搭配 ChatGPT Plus（Codex）的本工作区自适应多模型协作插件：Orchestrator 下原生处理简单活、单独模型下由本机 agy acp 处理简单活，复杂开发/修 Bug/代码审查强制委派 Codex；提供一键启停、双平台 5 小时/周额度看板与 Markdown 本地对话存档。",
+  "description": "适配 Google Antigravity（Free / Pro / Ultra）与 OpenAI Codex（Plus / Pro / Team / Enterprise 等全订阅）的本工作区自适应多模型协作插件：支持中英文界面切换、动态额度与 Credits 看板、Markdown 本地对话存档与文件直达跳转。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "打开 Codex 协作面板，查看 Google AI Pro 与 ChatGPT Plus 当前 5 小时与周额度",
+    "打开 Codex 协作面板，查看 Google Antigravity 与 OpenAI Codex 当前官方额度",
     "用 Codex 排查当前项目的核心 Bug 并运行单元测试",
-    "查看历史任务的本地对话记录或暂停自动协作"
+    "查看历史任务的本地对话记录、切换面板语言或暂停自动协作"
   ]
 }

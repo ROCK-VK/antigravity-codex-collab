@@ -5,13 +5,21 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod/v4';
 import { renderMarkdown, toFileUri } from './markdown';
+import { getText, Lang, TextPack } from './i18n';
 
 interface QuotaWindow {
   window?: string;
   id?: string;
-  duration_mins?: number;
+  name?: string;
+  duration_mins?: number | null;
   remaining?: number | null;
   resets_at?: number | null;
+}
+
+interface CreditsInfo {
+  has_credits?: boolean;
+  unlimited?: boolean;
+  balance?: string | number | null;
 }
 
 interface ModelEntry {
@@ -25,6 +33,8 @@ interface ModelEntry {
 interface ProviderInfo {
   connected?: boolean | null;
   plan?: string | null;
+  plan_label?: string | null;
+  credits?: CreditsInfo | null;
   error?: string | null;
   models: ModelEntry[];
   efforts: string[];
@@ -35,6 +45,7 @@ interface ProviderInfo {
 interface ConfigState {
   enabled: boolean;
   mode: 'auto';
+  language?: Lang;
   codex_model: string;
   codex_effort: string;
   codex_access: 'read-only' | 'workspace' | 'full';
@@ -121,41 +132,22 @@ interface DashboardState {
   last_action_result?: Record<string, unknown>;
 }
 
-const EFFORT_LABELS: Record<string, string> = {
-  low: '低 · 快速响应',
-  medium: '中 · 均衡',
-  high: '高 · 推荐',
-  xhigh: '极高 · 深度推理',
-  max: '最大 · 重度任务',
-  ultra: '极致 · 最深推理',
-};
-
-const STATE_LABELS: Record<string, string> = {
-  running: '运行中',
-  cancelling: '取消中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  interrupted: '已中断',
-};
-
-const PHASE_LABELS: Record<string, string> = {
-  preparing: '准备环境',
-  starting_turn: '启动会话',
-  thinking: '深度思考',
-  executing_command: '执行命令',
-  executing_tool: '调用工具',
-  responding: '生成回复',
-  cancelling: '正在取消',
-  deadline_reached: '已达超时上限',
-  server_restarted: '服务重启中断',
-  server_stopped: '服务停止中断',
-  runtime_error: '运行异常',
-};
-
 const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 
-const app = new App({ name: 'codex-collab', version: '1.0.0' }, {});
+const app = new App({ name: 'codex-collab', version: '1.1.0' }, {});
+
+function currentLang(): Lang {
+  return state?.config.language === 'en' ? 'en' : 'zh-CN';
+}
+
+function tx(): TextPack {
+  return getText(state?.config.language);
+}
+
+function taskTypeLabel(id: string, fallback?: string): string {
+  const mapped = tx().taskTypes[id];
+  return mapped || fallback || id;
+}
 
 let state: DashboardState | null = null;
 let activeTab: 'tasks' | 'settings' | 'routing' = 'tasks';
@@ -229,21 +221,24 @@ function clearMessages(): void {
 }
 
 function formatEffort(effort: string): string {
-  const label = EFFORT_LABELS[effort];
-  return label ? `${effort}（${label}）` : effort;
+  const t = tx();
+  const label = t.efforts[effort];
+  if (!label) return effort;
+  return currentLang() === 'en' ? `${effort} (${label})` : `${effort}（${label}）`;
 }
 
 function formatPercent(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '未知';
+  if (val === null || val === undefined || Number.isNaN(val)) return tx().quotaUnknown;
   return `${Math.round(val)}%`;
 }
 
 function formatReset(ts: number | null | undefined, remaining: number | null | undefined): string {
+  const t = tx();
   if (!ts || ts <= 0) {
     if (remaining !== null && remaining !== undefined && remaining >= 100) {
-      return '满额，未开始计窗';
+      return t.quotaFullIdle;
     }
-    return '重置时间未知';
+    return t.quotaResetUnknown;
   }
   const date = new Date(ts * 1000);
   const mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -251,46 +246,41 @@ function formatReset(ts: number | null | undefined, remaining: number | null | u
   const hh = String(date.getHours()).padStart(2, '0');
   const mi = String(date.getMinutes()).padStart(2, '0');
   const deltaSec = Math.floor(ts - Date.now() / 1000);
-  if (deltaSec <= 0) return `${mm}-${dd} ${hh}:${mi}（即将重置）`;
+  if (deltaSec <= 0) {
+    return currentLang() === 'en' ? `${mm}-${dd} ${hh}:${mi} (${t.quotaResetSoon})` : `${mm}-${dd} ${hh}:${mi}（${t.quotaResetSoon}）`;
+  }
   const days = Math.floor(deltaSec / 86400);
   const hours = Math.floor((deltaSec % 86400) / 3600);
   const mins = Math.max(1, Math.floor((deltaSec % 3600) / 60));
-  const span = days > 0 ? `${days}天${hours}小时后` : hours > 0 ? `${hours}小时${mins}分后` : `${mins}分钟后`;
-  return `${mm}-${dd} ${hh}:${mi}（约 ${span}）`;
+  const span = t.formatSpan(days, hours, mins);
+  return currentLang() === 'en' ? `${mm}-${dd} ${hh}:${mi} (${span})` : `${mm}-${dd} ${hh}:${mi}（${span}）`;
 }
 
 function formatElapsed(task: TaskRecord): string {
+  const t = tx();
   if (task.elapsed != null) return `${task.elapsed}s`;
   if (task.started) {
     const sec = Math.max(0, Math.floor(Date.now() / 1000 - task.started));
-    return `已运行 ${sec}s`;
+    return t.runningSec(sec);
   }
-  return '进行中';
+  return t.inProgress;
 }
 
-function splitWindows(info: ProviderInfo | undefined): { fiveHour?: QuotaWindow; weekly?: QuotaWindow } {
-  const list = info?.windows || [];
-  let fiveHour: QuotaWindow | undefined;
-  let weekly: QuotaWindow | undefined;
-  const rest: QuotaWindow[] = [];
-  for (const w of list) {
-    const k = String(w.window || '').toLowerCase();
-    const wid = String(w.id || '').toLowerCase();
-    const dur = w.duration_mins;
-    if (k === '5h' || wid.endsWith('-5h') || (typeof dur === 'number' && dur > 0 && dur <= 360)) {
-      fiveHour = w;
-    } else if (k === 'weekly' || wid.endsWith('-weekly') || (typeof dur === 'number' && dur >= 1440)) {
-      weekly = w;
-    } else {
-      rest.push(w);
-    }
-  }
-  if ((!fiveHour || !weekly) && rest.length) {
-    rest.sort((a, b) => (a.resets_at ?? Infinity) - (b.resets_at ?? Infinity));
-    if (!fiveHour) fiveHour = rest.shift();
-    if (!weekly) weekly = rest.shift();
-  }
-  return { fiveHour, weekly };
+function windowSortRank(w: QuotaWindow): number {
+  if (typeof w.duration_mins === 'number' && w.duration_mins > 0) return w.duration_mins;
+  const k = String(w.window || '').toLowerCase();
+  if (k === '1h') return 60;
+  if (k === '5h' || k === 'primary') return 300;
+  if (k === 'daily') return 1440;
+  if (k === 'weekly' || k === 'secondary') return 10080;
+  if (k === 'monthly') return 43200;
+  return 999999;
+}
+
+function sortWindows(info: ProviderInfo | undefined): QuotaWindow[] {
+  const list = [...(info?.windows || [])];
+  list.sort((a, b) => windowSortRank(a) - windowSortRank(b));
+  return list;
 }
 
 function getEffortsFor(provider: 'codex' | 'antigravity', modelId: string): string[] {
@@ -303,37 +293,68 @@ function getEffortsFor(provider: 'codex' | 'antigravity', modelId: string): stri
     : ['low', 'medium', 'high', 'xhigh'];
 }
 
-function renderQuotaCard(title: string, subtitle: string, info: ProviderInfo | undefined): string {
-  const { fiveHour, weekly } = splitWindows(info);
-  let statusText = '未探测';
+function renderQuotaCard(defaultTitle: string, subtitle: string, info: ProviderInfo | undefined): string {
+  const t = tx();
+  const title = (info?.plan_label && info.plan_label.trim()) ? info.plan_label.trim() : defaultTitle;
+  const windows = sortWindows(info);
+  let statusText = t.statusUnknown;
   let dotClass = '';
   if (probing) {
-    statusText = '刷新中';
+    statusText = t.statusRefreshing;
     dotClass = 'busy';
   } else if (info?.connected === true) {
-    statusText = info.plan ? `已连接 (${info.plan})` : '已连接';
+    statusText = info.plan && info.plan !== 'unknown'
+      ? `${t.statusConnected} (${info.plan})`
+      : t.statusConnected;
     dotClass = 'ok';
   } else if (info?.connected === false) {
-    statusText = '不可用';
+    statusText = t.statusUnavailable;
     dotClass = 'err';
   }
 
-  const row = (label: string, win?: QuotaWindow) => {
-    const rem = win?.remaining;
+  const row = (win: QuotaWindow) => {
+    const label = t.formatWindowLabel(String(win.window || ''), win.name);
+    const rem = win.remaining;
     const pct = rem === null || rem === undefined ? 0 : Math.max(0, Math.min(100, rem));
     const fillClass = rem !== null && rem !== undefined && rem < 20 ? 'err' : rem !== null && rem !== undefined && rem < 50 ? 'warn' : '';
     const resetText = rem === null || rem === undefined
-      ? (probing ? '正在查询官方额度...' : '等待刷新')
-      : `重置：${formatReset(win?.resets_at, rem)}`;
+      ? (probing ? t.quotaQuerying : t.quotaWaiting)
+      : `${t.quotaResetPrefix}${formatReset(win.resets_at, rem)}`;
     return `
       <div class="quota-row">
-        <span class="quota-label">${label}</span>
+        <span class="quota-label">${esc(label)}</span>
         <div class="bar-track"><div class="bar-fill ${fillClass}" style="width:${pct}%"></div></div>
         <span class="quota-pct">${formatPercent(rem)}</span>
         <div class="quota-reset">${esc(resetText)}</div>
       </div>
     `;
   };
+
+  let bodyHtml = '';
+  if (windows.length > 0) {
+    bodyHtml = windows.map(row).join('');
+  }
+  if (info?.credits?.unlimited) {
+    bodyHtml += `<div class="quota-info-note ok">${esc(t.quotaUnlimitedDesc)}</div>`;
+  } else if (windows.length === 0) {
+    if (probing) {
+      bodyHtml = `<div class="quota-info-note">${esc(t.quotaQuerying)}</div>`;
+    } else if (info?.connected === true) {
+      bodyHtml = `<div class="quota-info-note">${esc(t.quotaNoFixedWindow)}</div>`;
+    } else if (info?.connected == null) {
+      bodyHtml = `<div class="quota-info-note">${esc(t.quotaWaiting)}</div>`;
+    }
+  }
+
+  if (
+    info?.credits?.has_credits
+    && !info.credits.unlimited
+    && info.credits.balance !== null
+    && info.credits.balance !== undefined
+    && String(info.credits.balance).trim() !== ''
+  ) {
+    bodyHtml += `<div class="quota-credits-row"><span>${esc(t.quotaCreditsLabel)}</span><span class="quota-credits-val">${esc(info.credits.balance)}</span></div>`;
+  }
 
   const errHtml = !probing && info?.connected === false && info.error
     ? `<div class="quota-error">${esc(info.error)}</div>`
@@ -348,8 +369,7 @@ function renderQuotaCard(title: string, subtitle: string, info: ProviderInfo | u
         </div>
         <span class="status-tag"><span class="dot ${dotClass}"></span>${esc(statusText)}</span>
       </div>
-      ${row('5 小时额度', fiveHour)}
-      ${row('周额度', weekly)}
+      ${bodyHtml}
       ${errHtml}
     </div>
   `;
@@ -418,11 +438,11 @@ async function openLocalPath(filePath: string, forceFolder = false): Promise<voi
     const res = await app.callServerTool({ name: 'ui_open_path', arguments: { path: filePath } });
     if (res.isError) {
       const data = res.structuredContent as { error?: string } | undefined;
-      errorMessage = data?.error || `无法打开路径：${filePath}`;
+      errorMessage = data?.error || tx().errCannotOpenPath(filePath);
       renderMain();
     }
   } catch (err) {
-    errorMessage = err instanceof Error ? err.message : `无法打开路径：${filePath}`;
+    errorMessage = err instanceof Error ? err.message : tx().errCannotOpenPath(filePath);
     renderMain();
   }
 }
@@ -434,9 +454,11 @@ function getMergedSelectedTask(summary: TaskRecord): TaskRecord {
 }
 
 function renderTranscriptBody(selected: TaskRecord): string {
+  const t = tx();
+  const lang = currentLang();
   const doc = transcriptCache.get(selected.id);
   if (!doc && loadingTranscriptFor === selected.id) {
-    return '<div class="empty">正在读取本地对话存档...</div>';
+    return `<div class="empty">${esc(t.loadingTranscript)}</div>`;
   }
   const turns: TranscriptTurn[] = doc?.turns || [{
     turn: 1,
@@ -452,36 +474,36 @@ function renderTranscriptBody(selected: TaskRecord): string {
     error: selected.error,
   }];
   const syncLabel = selected.executor === 'antigravity'
-    ? '本机 Antigravity ACP · 本地存档'
+    ? t.transcriptAgyMeta
     : selected.ephemeral === false
-      ? '已同步到 Codex 客户端'
-      : '仅本地存档（未同步到 Codex 客户端）';
-  const fileLabel = doc?.file || selected.transcript_file || '任务完成后自动生成本地存档';
+      ? t.transcriptSyncedMeta
+      : t.transcriptLocalMeta;
+  const fileLabel = doc?.file || selected.transcript_file || t.transcriptPendingFile;
 
   const turnCards = turns.map((turn) => {
-    const dt = turn.time ? new Date(turn.time * 1000).toLocaleString('zh-CN', { hour12: false }) : '';
+    const dt = turn.time ? new Date(turn.time * 1000).toLocaleString(lang === 'en' ? 'en-US' : 'zh-CN', { hour12: false }) : '';
     const blocks: string[] = [
-      `<div class="msg-block user"><div class="msg-role">指令</div><pre class="msg-text">${esc(turn.prompt)}</pre></div>`,
+      `<div class="msg-block user"><div class="msg-role">${esc(t.rolePrompt)}</div><pre class="msg-text">${esc(turn.prompt)}</pre></div>`,
     ];
     let hasFinalReply = false;
     for (const entry of turn.entries || []) {
       if (entry.role === 'assistant' && entry.text) {
         const isCommentary = entry.phase === 'commentary';
-        const label = isCommentary ? '过程说明' : '模型回复';
+        const label = isCommentary ? t.roleCommentary : t.roleReply;
         if (!isCommentary) hasFinalReply = true;
-        blocks.push(`<div class="msg-block"><div class="msg-role">${label}</div>${renderMarkdown(entry.text, selected.workspace)}</div>`);
+        blocks.push(`<div class="msg-block"><div class="msg-role">${esc(label)}</div>${renderMarkdown(entry.text, selected.workspace, lang)}</div>`);
       }
     }
     if (!hasFinalReply && turn.result) {
-      blocks.push(`<div class="msg-block"><div class="msg-role">模型回复</div>${renderMarkdown(turn.result, selected.workspace)}</div>`);
+      blocks.push(`<div class="msg-block"><div class="msg-role">${esc(t.roleReply)}</div>${renderMarkdown(turn.result, selected.workspace, lang)}</div>`);
     }
     if (turn.error) {
-      blocks.push(`<div class="msg-block"><div class="msg-role">错误信息</div><pre class="msg-text">${esc(turn.error)}</pre></div>`);
+      blocks.push(`<div class="msg-block"><div class="msg-role">${esc(t.roleError)}</div><pre class="msg-text">${esc(turn.error)}</pre></div>`);
     }
     return `
       <div class="turn-card">
         <div class="turn-head">
-          <span>第 ${turn.turn} 轮 · ${esc(turn.executor)} · ${esc(turn.model || '默认')} / ${esc(turn.effort || '默认')}</span>
+          <span>${esc(`${t.turnPrefix}${turn.turn}${t.turnSuffix}`)} · ${esc(turn.executor)} · ${esc(turn.model || t.defaultLabel)} / ${esc(turn.effort || t.defaultLabel)}</span>
           <span>${esc(dt)}</span>
         </div>
         ${blocks.join('')}
@@ -490,52 +512,54 @@ function renderTranscriptBody(selected: TaskRecord): string {
   }).join('');
 
   return `
-    <div class="transcript-meta">${esc(syncLabel)} ｜ 本地存档：${esc(fileLabel)}</div>
+    <div class="transcript-meta">${esc(syncLabel)} ｜ ${esc(t.transcriptArchivePrefix)}${esc(fileLabel)}</div>
     ${turnCards}
   `;
 }
 
 function renderTasksTab(): string {
-  if (!state) return '<div class="empty">正在加载...</div>';
-  const tasks = state.tasks.filter((t) => {
-    if (taskFilter === 'running') return t.state === 'running' || t.state === 'cancelling';
-    if (taskFilter === 'completed') return t.state === 'completed';
-    if (taskFilter === 'issue') return ['failed', 'cancelled', 'interrupted'].includes(t.state);
+  const t = tx();
+  const lang = currentLang();
+  if (!state) return `<div class="empty">${esc(t.loading)}</div>`;
+  const tasks = state.tasks.filter((task) => {
+    if (taskFilter === 'running') return task.state === 'running' || task.state === 'cancelling';
+    if (taskFilter === 'completed') return task.state === 'completed';
+    if (taskFilter === 'issue') return ['failed', 'cancelled', 'interrupted'].includes(task.state);
     return true;
   });
 
   // Only select from the currently filtered task list so hidden tasks never show stale detail.
-  const selectedSummary = tasks.find((t) => t.id === selectedTaskId) || tasks[0] || null;
+  const selectedSummary = tasks.find((task) => task.id === selectedTaskId) || tasks[0] || null;
   if (selectedSummary && selectedSummary.id !== selectedTaskId) {
     selectedTaskId = selectedSummary.id;
   }
   const selected = selectedSummary ? getMergedSelectedTask(selectedSummary) : null;
 
   const filterBtns = [
-    ['all', `全部 (${state.tasks.length})`],
-    ['running', '进行中'],
-    ['completed', '已完成'],
-    ['issue', '异常 / 中断'],
+    ['all', `${t.filterAll} (${state.tasks.length})`],
+    ['running', t.filterRunning],
+    ['completed', t.filterCompleted],
+    ['issue', t.filterIssue],
   ].map(([id, label]) => `
     <button class="pill-btn ${taskFilter === id ? 'active' : ''}" data-filter="${id}">${esc(label)}</button>
   `).join('');
 
   const listHtml = tasks.length
-    ? tasks.map((t) => {
-        const badgeCls = t.state === 'completed' ? 'ok' : ['running', 'cancelling'].includes(t.state) ? 'busy' : ['failed', 'interrupted'].includes(t.state) ? 'err' : '';
-        const execLabel = t.executor === 'codex' ? 'Codex' : 'Antigravity';
-        const phaseText = !TERMINAL_STATES.has(t.state) && t.phase ? ` · ${PHASE_LABELS[t.phase] || t.phase}` : '';
+    ? tasks.map((task) => {
+        const badgeCls = task.state === 'completed' ? 'ok' : ['running', 'cancelling'].includes(task.state) ? 'busy' : ['failed', 'interrupted'].includes(task.state) ? 'err' : '';
+        const execLabel = task.executor === 'codex' ? 'Codex' : 'Antigravity';
+        const phaseText = !TERMINAL_STATES.has(task.state) && task.phase ? ` · ${t.phases[task.phase] || task.phase}` : '';
         return `
-          <div class="task-item ${selected?.id === t.id ? 'selected' : ''}" data-task-id="${esc(t.id)}">
+          <div class="task-item ${selected?.id === task.id ? 'selected' : ''}" data-task-id="${esc(task.id)}">
             <div>
-              <div class="task-prompt">${esc(t.prompt.slice(0, 96))}</div>
-              <div class="task-meta">${esc(t.task_type)} · ${execLabel} · ${esc(t.model || '默认')} / ${esc(t.effort || '默认')} · ${esc(formatElapsed(t))}${esc(phaseText)}</div>
+              <div class="task-prompt">${esc(task.prompt.slice(0, 96))}</div>
+              <div class="task-meta">${esc(task.task_type)} · ${execLabel} · ${esc(task.model || t.defaultLabel)} / ${esc(task.effort || t.defaultLabel)} · ${esc(formatElapsed(task))}${esc(phaseText)}</div>
             </div>
-            <span class="state-badge ${badgeCls}">${esc(STATE_LABELS[t.state] || t.state)}</span>
+            <span class="state-badge ${badgeCls}">${esc(t.states[task.state] || task.state)}</span>
           </div>
         `;
       }).join('')
-    : '<div class="empty">暂无匹配任务。日常简单任务在 Antigravity 对话中直接完成；复杂开发与修 Bug 会记录在此。</div>';
+    : `<div class="empty">${esc(t.emptyTasks)}</div>`;
 
   let detailHtml = '';
   if (selected) {
@@ -546,18 +570,18 @@ function renderTasksTab(): string {
 
     let bodyContent = '';
     if (detailLoading && detailTab !== 'transcript') {
-      bodyContent = '<div class="empty">正在读取任务详情...</div>';
+      bodyContent = `<div class="empty">${esc(t.loadingDetail)}</div>`;
     } else if (detailTab === 'result') {
       const metaItems = [
-        `<div>项目目录：<a class="md-file-link" href="#" data-file-path="${esc(selected.workspace)}" data-force-folder="1" title="点击在文件夹中打开项目目录">${esc(selected.workspace)}</a></div>`,
-        `<div>任务类型：${esc(selected.task_type)} ｜ 执行器：${esc(selected.executor)} ｜ 模型：${esc(selected.model || '默认')} ｜ 思考强度：${esc(selected.effort || '默认')}</div>`,
-        selected.codex_link ? `<div>Codex 会话：${esc(selected.codex_link)}</div>` : '',
-        selected.notice ? `<div class="result-note">提示：${esc(selected.notice)}</div>` : '',
-        selected.error ? `<div class="result-err">错误：${esc(selected.error)}</div>` : '',
+        `<div>${esc(t.projectDirLabel)}<a class="md-file-link" href="#" data-file-path="${esc(selected.workspace)}" data-force-folder="1" title="${esc(t.projectDirTip)}">${esc(selected.workspace)}</a></div>`,
+        `<div>${esc(t.taskMetaType)}${esc(selected.task_type)} ｜ ${esc(t.taskMetaExec)}${esc(selected.executor)} ｜ ${esc(t.taskMetaModel)}${esc(selected.model || t.defaultLabel)} ｜ ${esc(t.taskMetaEffort)}${esc(selected.effort || t.defaultLabel)}</div>`,
+        selected.codex_link ? `<div>${esc(t.codexSessionLabel)}${esc(selected.codex_link)}</div>` : '',
+        selected.notice ? `<div class="result-note">${esc(t.noticePrefix)}${esc(selected.notice)}</div>` : '',
+        selected.error ? `<div class="result-err">${esc(t.errorPrefix)}${esc(selected.error)}</div>` : '',
       ].filter(Boolean).join('');
       const answerHtml = selected.result
-        ? renderMarkdown(selected.result, selected.workspace)
-        : `<div class="empty" style="padding:14px 8px">${canCancel ? '任务正在执行中，完成后显示结果...' : '暂无回复文本。'}</div>`;
+        ? renderMarkdown(selected.result, selected.workspace, lang)
+        : `<div class="empty" style="padding:14px 8px">${esc(canCancel ? t.runningResultPlaceholder : t.noReplyYet)}</div>`;
       bodyContent = `
         <div class="result-meta">${metaItems}</div>
         <div class="md-scroll-box" data-scroll-key="detail-result">${answerHtml}</div>
@@ -565,9 +589,12 @@ function renderTasksTab(): string {
     } else if (detailTab === 'events') {
       const events = (selected.events || []).map((ev) => {
         const dt = new Date(ev.time * 1000).toTimeString().slice(0, 8);
-        const label = PHASE_LABELS[ev.phase] ? `${ev.phase}（${PHASE_LABELS[ev.phase]}）` : ev.phase;
+        const mapped = t.phases[ev.phase];
+        const label = mapped
+          ? (lang === 'en' ? `${ev.phase} (${mapped})` : `${ev.phase}（${mapped}）`)
+          : ev.phase;
         return `${dt}  ${label}`;
-      }).join('\n') || '暂无事件记录。';
+      }).join('\n') || t.noEventsYet;
       bodyContent = `<pre class="code-block" data-scroll-key="detail-events">${esc(events)}</pre>`;
     } else {
       bodyContent = renderTranscriptBody(selected);
@@ -576,14 +603,14 @@ function renderTasksTab(): string {
     detailHtml = `
       <div class="detail-box">
         <div class="detail-actions">
-          <button class="btn btn-sm" data-action="follow_up" ${canFollow && !actionBusy ? '' : 'disabled'}>继续会话</button>
-          <button class="btn btn-sm" data-action="retry" ${isTerminal && !actionBusy ? '' : 'disabled'}>重试</button>
-          <button class="btn btn-sm btn-danger" data-action="cancel" ${canCancel && !actionBusy ? '' : 'disabled'}>取消</button>
+          <button class="btn btn-sm" data-action="follow_up" ${canFollow && !actionBusy ? '' : 'disabled'}>${esc(t.actionFollowUp)}</button>
+          <button class="btn btn-sm" data-action="retry" ${isTerminal && !actionBusy ? '' : 'disabled'}>${esc(t.actionRetry)}</button>
+          <button class="btn btn-sm btn-danger" data-action="cancel" ${canCancel && !actionBusy ? '' : 'disabled'}>${esc(t.actionCancel)}</button>
         </div>
         <div class="tabs" style="margin-top:0;margin-bottom:10px">
-          <button class="tab-btn ${detailTab === 'result' ? 'active' : ''}" data-detail="result">执行结果</button>
-          <button class="tab-btn ${detailTab === 'transcript' ? 'active' : ''}" data-detail="transcript">对话记录</button>
-          <button class="tab-btn ${detailTab === 'events' ? 'active' : ''}" data-detail="events">事件记录</button>
+          <button class="tab-btn ${detailTab === 'result' ? 'active' : ''}" data-detail="result">${esc(t.detailResult)}</button>
+          <button class="tab-btn ${detailTab === 'transcript' ? 'active' : ''}" data-detail="transcript">${esc(t.detailTranscript)}</button>
+          <button class="tab-btn ${detailTab === 'events' ? 'active' : ''}" data-detail="events">${esc(t.detailEvents)}</button>
         </div>
         ${bodyContent}
       </div>
@@ -593,7 +620,7 @@ function renderTasksTab(): string {
   return `
     <div class="filter-row">
       <div class="filter-pills">${filterBtns}</div>
-      <button class="btn btn-sm" id="btn-refresh-tasks">刷新任务</button>
+      <button class="btn btn-sm" id="btn-refresh-tasks">${esc(t.refreshTasks)}</button>
     </div>
     <div class="task-list" data-scroll-key="task-list">${listHtml}</div>
     ${detailHtml}
@@ -602,6 +629,7 @@ function renderTasksTab(): string {
 
 function renderSettingsTab(): string {
   if (!state) return '';
+  const t = tx();
   const cfg = state.config;
   const codexModels = state.official.codex.models;
   const agyModels = state.official.google.models;
@@ -615,65 +643,65 @@ function renderSettingsTab(): string {
   };
 
   const pausedNotice = !cfg.enabled
-    ? `<div class="notice-bar warn" style="margin-top:0;margin-bottom:12px"><span>自动协作当前已关闭（主大脑将自行处理全部任务）。点击右上角「自动协作：已关闭」可随时恢复。</span></div>`
+    ? `<div class="notice-bar warn" style="margin-top:0;margin-bottom:12px"><span>${esc(t.pausedNotice)}</span></div>`
     : '';
 
   return `
     ${pausedNotice}
     <div class="card-soft">
-      <h4 class="section-title">自适应协作模式</h4>
-      <p class="section-sub" style="margin-bottom:0">Antigravity 选择 Orchestrator 时简单活原生自动处理、复杂活派 Codex；选择任意单独模型时简单活自动走本机 agy acp、复杂活派 Codex。</p>
+      <h4 class="section-title">${esc(t.adaptiveTitle)}</h4>
+      <p class="section-sub" style="margin-bottom:0">${esc(t.adaptiveDesc)}</p>
     </div>
 
     <div class="section-grid">
       <div class="card">
-        <h4 class="section-title">复杂任务模型（Codex / ChatGPT Plus）</h4>
-        <p class="section-sub">负责 bug、complex、architecture、review、refactor 类型任务</p>
+        <h4 class="section-title">${esc(t.codexSectionTitle)}</h4>
+        <p class="section-sub">${esc(t.codexSectionSub)}</p>
         <div class="field">
-          <label class="field-label">Codex 模型</label>
+          <label class="field-label">${esc(t.codexModelLabel)}</label>
           <select class="select" id="cfg-codex-model">
             ${renderOptions(codexModels.map((m) => ({ value: m.id, label: m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id })), cfg.codex_model)}
           </select>
         </div>
         <div class="field">
-          <label class="field-label">思考强度（推理等级）</label>
+          <label class="field-label">${esc(t.codexEffortLabel)}</label>
           <select class="select" id="cfg-codex-effort">
             ${renderOptions(codexEfforts.map((e) => ({ value: e, label: formatEffort(e) })), cfg.codex_effort)}
           </select>
         </div>
         <div class="field">
-          <label class="field-label">Codex 工作区权限</label>
+          <label class="field-label">${esc(t.codexAccessLabel)}</label>
           <select class="select" id="cfg-codex-access">
             ${renderOptions([
-              { value: 'full', label: 'full · 完全访问（可运行测试与修改）' },
-              { value: 'workspace', label: 'workspace · 仅限当前工作区读写' },
-              { value: 'read-only', label: 'read-only · 只读分析' },
+              { value: 'full', label: t.accessFullCodex },
+              { value: 'workspace', label: t.accessWorkspaceCodex },
+              { value: 'read-only', label: t.accessReadOnlyCodex },
             ], cfg.codex_access)}
           </select>
         </div>
       </div>
 
       <div class="card">
-        <h4 class="section-title">简单任务模型（本机 agy acp / Google AI Pro）</h4>
-        <p class="section-sub">Antigravity 选择非 Orchestrator 的单独模型时，简单任务自动使用以下配置</p>
+        <h4 class="section-title">${esc(t.simpleSectionTitle)}</h4>
+        <p class="section-sub">${esc(t.simpleSectionSub)}</p>
         <div class="field">
-          <label class="field-label">简单任务模型</label>
+          <label class="field-label">${esc(t.simpleModelLabel)}</label>
           <select class="select" id="cfg-simple-model">
             ${renderOptions(agyModels.map((m) => ({ value: m.id, label: m.name ? `${m.name} (${m.id})` : m.id })), cfg.simple_model)}
           </select>
         </div>
         <div class="field">
-          <label class="field-label">思考强度（thought_level）</label>
+          <label class="field-label">${esc(t.simpleEffortLabel)}</label>
           <select class="select" id="cfg-simple-effort">
             ${renderOptions(simpleEfforts.map((e) => ({ value: e, label: formatEffort(e) })), cfg.simple_effort)}
           </select>
         </div>
         <div class="field">
-          <label class="field-label">Antigravity ACP 权限</label>
+          <label class="field-label">${esc(t.simpleAccessLabel)}</label>
           <select class="select" id="cfg-simple-access">
             ${renderOptions([
-              { value: 'full', label: 'full · 完全访问（受信项目）' },
-              { value: 'read-only', label: 'read-only · 只读与 Plan 模式' },
+              { value: 'full', label: t.accessFullSimple },
+              { value: 'read-only', label: t.accessReadOnlySimple },
             ], cfg.simple_access)}
           </select>
         </div>
@@ -681,23 +709,23 @@ function renderSettingsTab(): string {
     </div>
 
     <div class="card" style="margin-top:12px">
-      <h4 class="section-title">工作区与执行边界</h4>
+      <h4 class="section-title">${esc(t.workspaceSectionTitle)}</h4>
       <div class="section-grid" style="margin-top:8px">
         <div class="field">
-          <label class="field-label">默认项目绝对路径（可选）</label>
-          <input class="input" id="cfg-workspace" value="${esc(cfg.default_workspace)}" placeholder="例如 D:\\Projects\\MyApp 或 /Users/you/my-app" />
+          <label class="field-label">${esc(t.defaultWorkspaceLabel)}</label>
+          <input class="input" id="cfg-workspace" value="${esc(cfg.default_workspace)}" placeholder="${esc(t.workspacePlaceholder)}" />
         </div>
         <div class="field">
-          <label class="field-label">单任务超时时间（秒，15–900）</label>
+          <label class="field-label">${esc(t.timeoutLabel)}</label>
           <input class="input" id="cfg-timeout" type="number" min="15" max="900" value="${cfg.timeout}" />
         </div>
       </div>
       <div class="inline-row" style="justify-content:space-between;margin-top:10px">
         <label class="checkbox-row">
           <input type="checkbox" id="cfg-no-sync" ${!cfg.sync_codex_history ? 'checked' : ''} />
-          <span>不写入 Codex 客户端会话列表（使用临时会话，完整对话记录仅存本地插件内查看，勾选即时生效）</span>
+          <span>${esc(t.noSyncLabel)}</span>
         </label>
-        <button class="btn btn-primary" id="btn-save-general">保存路径与超时</button>
+        <button class="btn btn-primary" id="btn-save-general">${esc(t.saveGeneralBtn)}</button>
       </div>
     </div>
   `;
@@ -705,25 +733,26 @@ function renderSettingsTab(): string {
 
 function renderRoutingTab(): string {
   if (!state) return '';
+  const t = tx();
   const cfg = state.config;
-  const rows = state.task_types.map((t) => {
-    const isSimple = cfg.simple_types.includes(t.id);
+  const rows = state.task_types.map((item) => {
+    const isSimple = cfg.simple_types.includes(item.id);
     let target = '';
     let modelStr = '';
     if (!cfg.enabled) {
-      target = '已关闭自动协作';
-      modelStr = '由当前 Antigravity 模型自行处理';
+      target = t.routePausedTarget;
+      modelStr = t.routePausedModel;
     } else if (!isSimple) {
-      target = 'Codex（ChatGPT Plus）';
+      target = t.routeCodexTarget;
       modelStr = `${cfg.codex_model} / ${cfg.codex_effort}`;
     } else {
-      target = '自适应（Orchestrator→原生 / 单模型→agy acp）';
-      modelStr = `单模型时用 ${cfg.simple_model} / ${cfg.simple_effort}`;
+      target = t.routeSimpleTarget;
+      modelStr = t.routeSimpleModel(cfg.simple_model, cfg.simple_effort);
     }
     return `
       <tr>
-        <td><strong>${esc(t.id)}</strong></td>
-        <td>${esc(t.label)}</td>
+        <td><strong>${esc(item.id)}</strong></td>
+        <td>${esc(taskTypeLabel(item.id, item.label))}</td>
         <td>${esc(target)}</td>
         <td>${esc(modelStr)}</td>
       </tr>
@@ -733,23 +762,23 @@ function renderRoutingTab(): string {
   const diagRows = Object.entries(state.diagnostics).map(([k, v]) => `
     <tr>
       <td>${esc(k)}</td>
-      <td>${esc(v || '未检测到')}</td>
+      <td>${esc(v || t.notDetected)}</td>
     </tr>
   `).join('');
 
-  const modeHeading = !cfg.enabled ? '已关闭自动协作' : '自适应模式';
+  const modeHeading = !cfg.enabled ? t.routingHeadingPaused : t.routingHeadingAdaptive;
 
   return `
     <div class="card">
-      <h4 class="section-title">三层分工与强制路由表（${esc(modeHeading)} · 本工作区直连）</h4>
-      <p class="section-sub" style="margin-top:4px">问答、极小微调（20 行内）、前端样式微调与验收由主大脑自理；步骤明确的常规活自适应走原生或 Hydrogen；查 Bug、复杂重构、核心逻辑与代码审查强制派给 Codex；失败 1–2 轮自动升级 Codex。</p>
+      <h4 class="section-title">${esc(t.routingTitle(modeHeading))}</h4>
+      <p class="section-sub" style="margin-top:4px">${esc(t.routingSub)}</p>
       <table class="kv-table" style="margin-top:8px">
-        <thead><tr><th>类型标识</th><th>适用场景</th><th>执行通道</th><th>默认模型 / 思考强度</th></tr></thead>
+        <thead><tr><th>${esc(t.colType)}</th><th>${esc(t.colScenario)}</th><th>${esc(t.colChannel)}</th><th>${esc(t.colDefaultModel)}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
     <div class="card" style="margin-top:12px">
-      <h4 class="section-title">本机 CLI 与环境路径</h4>
+      <h4 class="section-title">${esc(t.cliSectionTitle)}</h4>
       <table class="kv-table" style="margin-top:8px">
         <tbody>${diagRows}</tbody>
       </table>
@@ -774,16 +803,17 @@ function updateModalError(msg: string): void {
 }
 
 function setModalSubmitting(submitting: boolean): void {
+  const t = tx();
   modalBusy = submitting;
   const submitNew = document.getElementById('btn-submit-new') as HTMLButtonElement | null;
   if (submitNew) {
     submitNew.disabled = submitting;
-    submitNew.textContent = submitting ? '提交中...' : '开始执行';
+    submitNew.textContent = submitting ? t.modalSubmittingBtn : t.modalSubmitBtn;
   }
   const submitFollow = document.getElementById('btn-submit-followup') as HTMLButtonElement | null;
   if (submitFollow) {
     submitFollow.disabled = submitting;
-    submitFollow.textContent = submitting ? '发送中...' : '发送指令';
+    submitFollow.textContent = submitting ? t.modalSendingBtn : t.modalSendBtn;
   }
   const closeBtn = document.getElementById('btn-close-modal') as HTMLButtonElement | null;
   const cancelBtn = document.getElementById('btn-cancel-modal') as HTMLButtonElement | null;
@@ -798,23 +828,24 @@ function renderModal(): void {
     modalRoot.innerHTML = '';
     return;
   }
+  const t = tx();
 
   if (followUpTaskId) {
     modalRoot.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card">
           <div class="modal-head">
-            <span class="modal-title">继续原会话追加指令</span>
-            <button class="btn btn-sm" id="btn-close-modal">关闭</button>
+            <span class="modal-title">${esc(t.modalFollowUpTitle)}</span>
+            <button class="btn btn-sm" id="btn-close-modal">${esc(t.close)}</button>
           </div>
           <div id="modal-error-slot">${modalError ? `<div class="notice-bar err" style="margin-top:0;margin-bottom:10px"><span>${esc(modalError)}</span></div>` : ''}</div>
           <div class="field">
-            <label class="field-label">追加指令</label>
-            <textarea class="textarea" id="followup-prompt" placeholder="说明下一步修改要求或补充测试条件..."></textarea>
+            <label class="field-label">${esc(t.modalFollowUpLabel)}</label>
+            <textarea class="textarea" id="followup-prompt" placeholder="${esc(t.modalFollowUpPlaceholder)}"></textarea>
           </div>
           <div class="modal-foot">
-            <button class="btn" id="btn-cancel-modal">取消</button>
-            <button class="btn btn-primary" id="btn-submit-followup">发送指令</button>
+            <button class="btn" id="btn-cancel-modal">${esc(t.cancel)}</button>
+            <button class="btn btn-primary" id="btn-submit-followup">${esc(t.modalSendBtn)}</button>
           </div>
         </div>
       </div>
@@ -824,51 +855,51 @@ function renderModal(): void {
   }
 
   const cfg = state.config;
-  const typeOpts = state.task_types.map((t) => `<option value="${esc(t.id)}">${esc(t.id)} · ${esc(t.label)}</option>`).join('');
+  const typeOpts = state.task_types.map((item) => `<option value="${esc(item.id)}">${esc(item.id)} · ${esc(taskTypeLabel(item.id, item.label))}</option>`).join('');
   modalRoot.innerHTML = `
     <div class="modal-backdrop" id="modal-backdrop">
       <div class="modal-card">
         <div class="modal-head">
-          <span class="modal-title">新建协作任务</span>
-          <button class="btn btn-sm" id="btn-close-modal">关闭</button>
+          <span class="modal-title">${esc(t.modalNewTitle)}</span>
+          <button class="btn btn-sm" id="btn-close-modal">${esc(t.close)}</button>
         </div>
         <div id="modal-error-slot">${modalError ? `<div class="notice-bar err" style="margin-top:0;margin-bottom:10px"><span>${esc(modalError)}</span></div>` : ''}</div>
         <div id="modal-route-hint"></div>
         <div class="field">
-          <label class="field-label">项目绝对路径</label>
-          <input class="input" id="new-workspace" value="${esc(cfg.default_workspace)}" placeholder="例如 D:\\Projects\\MyApp 或 /Users/you/my-app" />
+          <label class="field-label">${esc(t.modalWorkspaceLabel)}</label>
+          <input class="input" id="new-workspace" value="${esc(cfg.default_workspace)}" placeholder="${esc(t.workspacePlaceholder)}" />
         </div>
         <div class="section-grid" style="margin-top:0">
           <div class="field">
-            <label class="field-label">任务类型</label>
+            <label class="field-label">${esc(t.modalTypeLabel)}</label>
             <select class="select" id="new-type">${typeOpts}</select>
           </div>
           <div class="field">
-            <label class="field-label">执行通道</label>
+            <label class="field-label">${esc(t.modalExecLabel)}</label>
             <select class="select" id="new-executor">
-              <option value="auto">自动（按当前方案路由）</option>
-              <option value="codex">Codex（ChatGPT Plus）</option>
-              <option value="antigravity">Antigravity 本机（agy acp）</option>
+              <option value="auto">${esc(t.execAuto)}</option>
+              <option value="codex">${esc(t.execCodex)}</option>
+              <option value="antigravity">${esc(t.execAgy)}</option>
             </select>
           </div>
         </div>
         <div class="section-grid" style="margin-top:0">
           <div class="field">
-            <label class="field-label">模型</label>
+            <label class="field-label">${esc(t.modalModelLabel)}</label>
             <select class="select" id="new-model"></select>
           </div>
           <div class="field">
-            <label class="field-label">思考强度</label>
+            <label class="field-label">${esc(t.modalEffortLabel)}</label>
             <select class="select" id="new-effort"></select>
           </div>
         </div>
         <div class="field">
-          <label class="field-label">任务说明</label>
-          <textarea class="textarea" id="new-prompt" placeholder="写明目标、涉及文件以及需要运行的测试命令..."></textarea>
+          <label class="field-label">${esc(t.modalPromptLabel)}</label>
+          <textarea class="textarea" id="new-prompt" placeholder="${esc(t.modalPromptPlaceholder)}"></textarea>
         </div>
         <div class="modal-foot">
-          <button class="btn" id="btn-cancel-modal">取消</button>
-          <button class="btn btn-primary" id="btn-submit-new">开始执行</button>
+          <button class="btn" id="btn-cancel-modal">${esc(t.cancel)}</button>
+          <button class="btn btn-primary" id="btn-submit-new">${esc(t.modalSubmitBtn)}</button>
         </div>
       </div>
     </div>
@@ -879,6 +910,7 @@ function renderModal(): void {
 
 function syncNewTaskDropdowns(): void {
   if (!state || !modalOpen) return;
+  const t = tx();
   const typeEl = document.getElementById('new-type') as HTMLSelectElement | null;
   const execEl = document.getElementById('new-executor') as HTMLSelectElement | null;
   const modelEl = document.getElementById('new-model') as HTMLSelectElement | null;
@@ -897,7 +929,7 @@ function syncNewTaskDropdowns(): void {
   if (hintSlot) {
     const wouldDelegateNative = execEl.value === 'auto' && isSimple;
     hintSlot.innerHTML = wouldDelegateNative
-      ? '<div class="modal-hint">简单任务在 Orchestrator 对话中默认原生处理；如需从面板直接下发，请将执行通道选为「Antigravity 本机」或「Codex」。</div>'
+      ? `<div class="modal-hint">${esc(t.modalRouteHint)}</div>`
       : '';
   }
 
@@ -932,6 +964,7 @@ function bindModalEvents(): void {
 
   document.getElementById('btn-submit-new')?.addEventListener('click', async () => {
     if (modalBusy) return;
+    const t = tx();
     const workspace = (document.getElementById('new-workspace') as HTMLInputElement).value.trim();
     const task_type = (document.getElementById('new-type') as HTMLSelectElement).value;
     const executor = (document.getElementById('new-executor') as HTMLSelectElement).value;
@@ -939,7 +972,7 @@ function bindModalEvents(): void {
     const effort = (document.getElementById('new-effort') as HTMLSelectElement).value;
     const prompt = (document.getElementById('new-prompt') as HTMLTextAreaElement).value.trim();
     if (!workspace || !prompt) {
-      updateModalError('请填写项目绝对路径和任务说明。');
+      updateModalError(t.errMissingWorkspacePrompt);
       return;
     }
     updateModalError('');
@@ -951,14 +984,14 @@ function bindModalEvents(): void {
       });
       const data = res.structuredContent as DashboardState | undefined;
       if (res.isError) {
-        updateModalError(data?.error || '提交任务失败，请检查参数。');
+        updateModalError(data?.error || t.errSubmitFailed);
         return;
       }
       if (data?.config) {
         applyStatePayload(data);
         const lastRes = data.last_action_result as { id?: string; state?: string; message?: string } | undefined;
         if (lastRes?.state === 'delegated_to_native' || lastRes?.state === 'disabled') {
-          updateModalError(lastRes.message || '当前模式未经桥接派发，请调整执行通道后重试。');
+          updateModalError(lastRes.message || tx().errDelegatedFallback);
           renderMain();
           return;
         }
@@ -968,12 +1001,12 @@ function bindModalEvents(): void {
         }
         modalOpen = false;
         modalError = '';
-        setNotice('任务已提交，正在后台执行。');
+        setNotice(tx().msgSubmitted);
         renderModal();
         renderMain();
       }
     } catch (err) {
-      updateModalError(err instanceof Error ? err.message : '与插件服务通信失败。');
+      updateModalError(err instanceof Error ? err.message : tx().errCommFailed);
     } finally {
       setModalSubmitting(false);
     }
@@ -981,10 +1014,11 @@ function bindModalEvents(): void {
 
   document.getElementById('btn-submit-followup')?.addEventListener('click', async () => {
     if (modalBusy) return;
+    const t = tx();
     const prompt = (document.getElementById('followup-prompt') as HTMLTextAreaElement).value.trim();
     const tid = followUpTaskId;
     if (!tid || !prompt) {
-      updateModalError('请填写追加指令。');
+      updateModalError(t.errMissingFollowUp);
       return;
     }
     updateModalError('');
@@ -996,7 +1030,7 @@ function bindModalEvents(): void {
       });
       const data = res.structuredContent as DashboardState | undefined;
       if (res.isError) {
-        updateModalError(data?.error || '继续会话失败，请检查任务状态。');
+        updateModalError(data?.error || t.errFollowUpFailed);
         return;
       }
       if (data?.config) {
@@ -1007,12 +1041,12 @@ function bindModalEvents(): void {
         }
         followUpTaskId = null;
         modalError = '';
-        setNotice('已向原会话发送追加指令。');
+        setNotice(tx().msgFollowUpSent);
         renderModal();
         renderMain();
       }
     } catch (err) {
-      updateModalError(err instanceof Error ? err.message : '与插件服务通信失败。');
+      updateModalError(err instanceof Error ? err.message : tx().errCommFailed);
     } finally {
       setModalSubmitting(false);
     }
@@ -1050,21 +1084,21 @@ function restoreScrollPositions(saved: { pageY: number; boxes: Map<string, numbe
 function renderMain(): void {
   const root = document.getElementById('app');
   if (!root) return;
+  const t = tx();
+  document.documentElement.lang = currentLang();
   if (!state) {
-    root.innerHTML = `<div class="shell"><div class="empty">正在连接 Codex 协作插件服务...</div></div>`;
+    root.innerHTML = `<div class="shell"><div class="empty">${esc(t.connecting)}</div></div>`;
     return;
   }
 
   const savedScroll = captureScrollPositions();
 
   const enabled = state.config.enabled !== false;
-  const modeBadge = !enabled
-    ? '自动协作已暂停'
-    : '自适应 · Orchestrator 原生 / 单模型 agy + Codex';
+  const modeBadge = !enabled ? t.modePaused : t.modeAdaptive;
   const banner = errorMessage
-    ? `<div class="notice-bar err"><span>${esc(errorMessage)}</span><button class="btn btn-sm" id="btn-dismiss-msg">关闭</button></div>`
+    ? `<div class="notice-bar err"><span>${esc(errorMessage)}</span><button class="btn btn-sm" id="btn-dismiss-msg">${esc(t.close)}</button></div>`
     : busyMessage
-      ? `<div class="notice-bar"><span>${esc(busyMessage)}</span><button class="btn btn-sm" id="btn-dismiss-msg">关闭</button></div>`
+      ? `<div class="notice-bar"><span>${esc(busyMessage)}</span><button class="btn btn-sm" id="btn-dismiss-msg">${esc(t.close)}</button></div>`
       : '';
 
   const tabBody = activeTab === 'tasks'
@@ -1077,29 +1111,30 @@ function renderMain(): void {
     <div class="shell">
       <header class="topbar">
         <div class="brand">
-          <span class="brand-title">Codex 协作</span>
+          <span class="brand-title">${esc(t.appTitle)}</span>
           <span class="mode-pill">${esc(modeBadge)}</span>
         </div>
         <div class="top-actions">
           <button class="toggle-btn ${enabled ? 'on' : 'off'}" id="btn-toggle-enabled">
-            <span class="dot ${enabled ? 'ok' : ''}"></span>${enabled ? '自动协作：已开启' : '自动协作：已关闭'}
+            <span class="dot ${enabled ? 'ok' : ''}"></span>${esc(enabled ? t.toggleOn : t.toggleOff)}
           </button>
-          <button class="btn" id="btn-refresh-quota" ${probing ? 'disabled' : ''}>${probing ? '刷新中...' : '刷新额度'}</button>
-          <button class="btn btn-primary" id="btn-new-task">新建任务</button>
+          <button class="btn lang-btn" id="btn-toggle-lang" title="${esc(t.langSwitchTitle)}">${esc(t.langSwitchBtn)}</button>
+          <button class="btn" id="btn-refresh-quota" ${probing ? 'disabled' : ''}>${esc(probing ? t.refreshing : t.refreshQuota)}</button>
+          <button class="btn btn-primary" id="btn-new-task">${esc(t.newTask)}</button>
         </div>
       </header>
 
       <section class="quota-grid">
-        ${renderQuotaCard('Google AI Pro', '本机 Antigravity（单账号共用）', state.official.google)}
-        ${renderQuotaCard('ChatGPT Plus', 'Codex（复杂与修 Bug 主力）', state.official.codex)}
+        ${renderQuotaCard(t.googleCardDefault, t.googleCardSub, state.official.google)}
+        ${renderQuotaCard(t.codexCardDefault, t.codexCardSub, state.official.codex)}
       </section>
 
       ${banner}
 
       <nav class="tabs">
-        <button class="tab-btn ${activeTab === 'tasks' ? 'active' : ''}" data-tab="tasks">任务记录</button>
-        <button class="tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">模型与设置</button>
-        <button class="tab-btn ${activeTab === 'routing' ? 'active' : ''}" data-tab="routing">分工与环境</button>
+        <button class="tab-btn ${activeTab === 'tasks' ? 'active' : ''}" data-tab="tasks">${esc(t.tabTasks)}</button>
+        <button class="tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">${esc(t.tabSettings)}</button>
+        <button class="tab-btn ${activeTab === 'routing' ? 'active' : ''}" data-tab="routing">${esc(t.tabRouting)}</button>
       </nav>
 
       <main class="panel">${tabBody}</main>
@@ -1196,7 +1231,7 @@ async function callUiTool(name: string, args: Record<string, unknown>, clearErr 
     const data = res.structuredContent as DashboardState | undefined;
     if (res.isError) {
       setNotice('', 0);
-      errorMessage = data?.error || '操作失败，请检查参数。';
+      errorMessage = data?.error || tx().errOpFailed;
       renderMain();
       return null;
     }
@@ -1207,7 +1242,7 @@ async function callUiTool(name: string, args: Record<string, unknown>, clearErr 
     }
   } catch (err) {
     setNotice('', 0);
-    errorMessage = err instanceof Error ? err.message : '与插件服务通信失败。';
+    errorMessage = err instanceof Error ? err.message : tx().errCommFailed;
     renderMain();
   }
   return null;
@@ -1216,13 +1251,13 @@ async function callUiTool(name: string, args: Record<string, unknown>, clearErr 
 async function refreshOfficial(silent = false): Promise<void> {
   if (probing) return;
   probing = true;
-  if (!silent) setNotice('正在获取 Google AI Pro 与 ChatGPT Plus 官方额度及模型目录...', 0);
+  if (!silent) setNotice(tx().msgProbing, 0);
   renderMain();
   try {
     const ok = await callUiTool('ui_refresh_official', {}, !silent);
     if (!silent) {
       if (ok) {
-        setNotice('已更新官方额度与可用模型目录。');
+        setNotice(tx().msgProbed);
       } else {
         setNotice('', 0);
       }
@@ -1236,12 +1271,24 @@ async function refreshOfficial(silent = false): Promise<void> {
 function bindMainEvents(): void {
   document.getElementById('btn-toggle-enabled')?.addEventListener('click', async () => {
     const next = !(state?.config.enabled !== false);
-    setNotice(next ? '正在开启自动协作...' : '正在关闭自动协作...', 0);
+    setNotice(next ? tx().msgEnabling : tx().msgDisabling, 0);
     renderMain();
     const ok = await callUiTool('ui_save_config', { enabled: next });
     if (ok) {
-      setNotice(next ? '已开启自动协作。' : '已关闭自动协作（可随时再次开启）。');
+      setNotice(next ? tx().msgEnabled : tx().msgDisabled);
       renderMain();
+    }
+  });
+
+  document.getElementById('btn-toggle-lang')?.addEventListener('click', async () => {
+    const nextLang: Lang = currentLang() === 'en' ? 'zh-CN' : 'en';
+    const ok = await callUiTool('ui_save_config', { language: nextLang });
+    if (ok) {
+      setNotice(tx().msgLangSwitched, 2200);
+      renderMain();
+      if (modalOpen || followUpTaskId) {
+        renderModal();
+      }
     }
   });
 
@@ -1249,7 +1296,7 @@ function bindMainEvents(): void {
   document.getElementById('btn-refresh-tasks')?.addEventListener('click', async () => {
     const ok = await callUiTool('ui_get_state', {}, true);
     if (ok) {
-      setNotice('任务列表已刷新。', 2000);
+      setNotice(tx().msgTasksRefreshed, 2000);
       renderMain();
     }
   });
@@ -1338,12 +1385,13 @@ function bindMainEvents(): void {
         renderModal();
         return;
       }
+      const t = tx();
       const actionMessages: Record<string, string> = {
-        cancel: '已发送取消请求。',
-        retry: '已重新提交任务。',
+        cancel: t.msgCancelled,
+        retry: t.msgRetried,
       };
       actionBusy = true;
-      setNotice('正在处理任务操作...', 0);
+      setNotice(t.msgProcessing, 0);
       renderMain();
       try {
         const ok = await callUiTool('ui_task_action', { task_id: selectedTaskId, action });
@@ -1352,7 +1400,7 @@ function bindMainEvents(): void {
           if (action === 'retry' && lastRes?.id) {
             selectedTaskId = lastRes.id;
           }
-          setNotice(actionMessages[action] || '操作已完成。');
+          setNotice(actionMessages[action] || tx().msgDone);
         }
       } finally {
         actionBusy = false;
@@ -1367,7 +1415,7 @@ function bindMainEvents(): void {
       const payload: Record<string, unknown> = { [key]: el.value, ...(extra ? extra() : {}) };
       const ok = await callUiTool('ui_save_config', payload);
       if (ok) {
-        setNotice('模型与权限配置已保存。');
+        setNotice(tx().msgModelSaved);
         renderMain();
       }
     });
@@ -1394,7 +1442,7 @@ function bindMainEvents(): void {
     const checked = (ev.target as HTMLInputElement).checked;
     const ok = await callUiTool('ui_save_config', { sync_codex_history: !checked });
     if (ok) {
-      setNotice(checked ? '已设为仅本地存档（不写入 Codex 会话列表）。' : '已设为同步写入 Codex 会话列表。');
+      setNotice(checked ? tx().msgNoSyncOn : tx().msgNoSyncOff);
       renderMain();
     }
   });
@@ -1404,7 +1452,7 @@ function bindMainEvents(): void {
     const timeoutRaw = Number((document.getElementById('cfg-timeout') as HTMLInputElement).value);
     const noSync = (document.getElementById('cfg-no-sync') as HTMLInputElement).checked;
     if (!Number.isFinite(timeoutRaw) || timeoutRaw < 15 || timeoutRaw > 900) {
-      errorMessage = '单任务超时时间必须在 15 到 900 秒之间。';
+      errorMessage = tx().errTimeoutRange;
       setNotice('', 0);
       renderMain();
       return;
@@ -1415,7 +1463,7 @@ function bindMainEvents(): void {
       sync_codex_history: !noSync,
     });
     if (ok) {
-      setNotice('工作区与执行边界设置已保存。');
+      setNotice(tx().msgGeneralSaved);
       renderMain();
     }
   });

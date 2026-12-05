@@ -181,6 +181,53 @@ class CodexAdapter:
             yield client
 
     @staticmethod
+    def _format_plan_label(plan: str) -> str:
+        labels = {
+            'free': 'ChatGPT Free',
+            'go': 'ChatGPT Go',
+            'plus': 'ChatGPT Plus',
+            'pro': 'ChatGPT Pro',
+            'prolite': 'ChatGPT Pro Lite',
+            'promax': 'ChatGPT Pro Max',
+            'team': 'ChatGPT Team',
+            'business': 'ChatGPT Business',
+            'enterprise': 'ChatGPT Enterprise',
+            'edu': 'ChatGPT Edu',
+            'edu_plus': 'ChatGPT Edu Plus',
+            'edu_pro': 'ChatGPT Edu Pro',
+            'sci': 'ChatGPT Science',
+            'sci_plus': 'ChatGPT Science Plus',
+        }
+        key = (plan or '').strip().lower()
+        if key in labels:
+            return labels[key]
+        if 'enterprise' in key or key == 'ent26':
+            return 'ChatGPT Enterprise'
+        if 'business' in key:
+            return 'ChatGPT Business'
+        return f'ChatGPT ({plan})' if plan and key != 'unknown' else 'OpenAI Codex'
+
+    @staticmethod
+    def _classify_window(duration: int | None, fallback_kind: str) -> str:
+        if isinstance(duration, int) and duration > 0:
+            if duration == 60:
+                return '1h'
+            if 240 <= duration <= 360:
+                return '5h'
+            if duration == 1440:
+                return 'daily'
+            if 9000 <= duration <= 11520:
+                return 'weekly'
+            if duration >= 40000:
+                return 'monthly'
+            if duration % 1440 == 0:
+                return f'{duration // 1440}d'
+            if duration % 60 == 0:
+                return f'{duration // 60}h'
+            return f'{duration}m'
+        return fallback_kind
+
+    @staticmethod
     async def _account(client: CodexClient) -> str:
         response = await asyncio.wait_for(
             asyncio.to_thread(client.account_read, {"refreshToken": False}), _RPC_TIMEOUT
@@ -188,7 +235,7 @@ class CodexAdapter:
         account = response.account.root if response.account is not None else None
         if account is None or account.type != "chatgpt":
             raise _BridgeError("需要在官方 Codex 客户端登录 ChatGPT 账号。")
-        return account.plan_type.value
+        return getattr(account.plan_type, "value", str(account.plan_type))
 
     async def probe(self) -> dict[str, Any]:
         """Single-session probe returning models, efforts, plan, and 5h/weekly quota windows."""
@@ -214,6 +261,7 @@ class CodexAdapter:
                             efforts.append(eff)
                 windows = []
                 remaining = None
+                credits_info = None
                 try:
                     reply = await asyncio.wait_for(
                         asyncio.to_thread(
@@ -221,29 +269,39 @@ class CodexAdapter:
                         ),
                         _RPC_TIMEOUT,
                     )
-                    slots = [('5h', reply.rate_limits.primary), ('weekly', reply.rate_limits.secondary)]
-                    for fallback_kind, window in slots:
-                        if not window:
-                            continue
-                        duration = getattr(window, 'window_duration_mins', None)
-                        if isinstance(duration, int) and duration > 0:
-                            window_kind = '5h' if duration <= 360 else ('weekly' if duration >= 1440 else f'{duration}m')
-                        else:
-                            window_kind = fallback_kind
-                        resets_at = window.resets_at if (window.resets_at and window.resets_at > 0) else None
-                        windows.append({
-                            'window': window_kind,
-                            'duration_mins': duration,
-                            'remaining': round(max(0.0, 100 - window.used_percent), 2),
-                            'used_percent': window.used_percent,
-                            'resets_at': resets_at,
-                        })
-                    remaining = min((w['remaining'] for w in windows), default=None)
+                    rl = reply.rate_limits
+                    if rl is not None:
+                        if getattr(rl, 'plan_type', None) and (not plan or plan == 'unknown'):
+                            plan = getattr(rl.plan_type, 'value', str(rl.plan_type))
+                        credits = getattr(rl, 'credits', None)
+                        if credits is not None:
+                            credits_info = {
+                                'has_credits': bool(getattr(credits, 'has_credits', False)),
+                                'unlimited': bool(getattr(credits, 'unlimited', False)),
+                                'balance': getattr(credits, 'balance', None),
+                            }
+                        slots = [('primary', rl.primary), ('secondary', rl.secondary)]
+                        for fallback_kind, window in slots:
+                            if not window:
+                                continue
+                            duration = getattr(window, 'window_duration_mins', None)
+                            window_kind = self._classify_window(duration, fallback_kind)
+                            resets_at = window.resets_at if (window.resets_at and window.resets_at > 0) else None
+                            windows.append({
+                                'window': window_kind,
+                                'duration_mins': duration,
+                                'remaining': round(max(0.0, 100 - window.used_percent), 2),
+                                'used_percent': window.used_percent,
+                                'resets_at': resets_at,
+                            })
+                        remaining = min((w['remaining'] for w in windows), default=None)
                 except Exception:
                     pass
                 return {
                     'connected': True,
                     'plan': plan,
+                    'plan_label': self._format_plan_label(plan),
+                    'credits': credits_info,
                     'models': models,
                     'efforts': efforts,
                     'remaining': remaining,

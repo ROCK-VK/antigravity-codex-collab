@@ -755,7 +755,7 @@ def create_server(runtime: CollabRuntime) -> MCPServer:
 
     @server.tool(annotations=read_open)
     async def codex_quota() -> CallToolResult:
-        """Probe official 5-hour and weekly quotas, reset times, and available models/efforts for Google Pro & Codex."""
+        """Probe official subscription plans, dynamic quota windows, credits, reset times, and available models/efforts for Google Antigravity & OpenAI Codex."""
         official = await runtime.probe_official()
         return _tool_reply(
             json.dumps(official, ensure_ascii=False),
@@ -865,6 +865,7 @@ def create_server(runtime: CollabRuntime) -> MCPServer:
     @server.tool(annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False), meta=app_only_meta)
     async def ui_save_config(
         enabled: bool | None = None,
+        language: str | None = None,
         codex_model: str | None = None,
         codex_effort: str | None = None,
         codex_access: str | None = None,
@@ -880,6 +881,7 @@ def create_server(runtime: CollabRuntime) -> MCPServer:
         try:
             runtime.update_config({
                 'enabled': enabled,
+                'language': language,
                 'codex_model': codex_model,
                 'codex_effort': codex_effort,
                 'codex_access': codex_access,

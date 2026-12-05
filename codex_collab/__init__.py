@@ -1,3 +1,3 @@
-"""Antigravity native plugin backend for single-account Google Pro + Codex Plus collaboration."""
+"""Antigravity native plugin backend for adaptive Google Antigravity + OpenAI Codex collaboration."""
 
-__version__ = '1.0.0'
+__version__ = '1.1.0'

@@ -11,7 +11,7 @@ description: 指导主大脑通过 Codex 协作插件在本工作区安全地按
 
 1. 动笔改代码前，先调用 `codex_config` 确认 `enabled` 及默认模型配置。
 2. 若 `enabled == false`，直接由当前 Antigravity 模型自行完成（除非用户明确点名调用 Codex）。
-3. 如需判断剩余额度，调用 `codex_quota` 查看 Google AI Pro 与 ChatGPT Plus 的 5 小时/周剩余额度与重置时间。
+3. 如需判断剩余额度，调用 `codex_quota` 查看 Google Antigravity 与 OpenAI Codex 的当前订阅计划、动态额度窗口与重置时间。
 
 ## 2. 严格按自适应三层分工触发 `codex_run`
 

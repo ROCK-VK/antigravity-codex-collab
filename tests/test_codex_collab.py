@@ -71,9 +71,13 @@ class ConfigAndQuotaTests(unittest.TestCase):
             raw_json = json.loads((data_dir / 'config.json').read_text(encoding='utf-8'))
             raw_json['isolate_git'] = True
             raw_json['mode'] = 'plan_b'
+            raw_json['language'] = 'en-US'
             (data_dir / 'config.json').write_text(json.dumps(raw_json), encoding='utf-8')
             reloaded = load_config(data_dir)
             self.assertEqual(reloaded.mode, 'auto')
+            self.assertEqual(reloaded.language, 'en')
+            self.assertEqual(CollabConfig(language='zh').language, 'zh-CN')
+            self.assertEqual(CollabConfig(language='unknown').language, 'zh-CN')
 
     def test_corrupt_config_recovers_and_invalid_executor_rejected(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -130,6 +134,51 @@ class ConfigAndQuotaTests(unittest.TestCase):
         third = quota_from_usage(payload, 'claude-opus-5-5')
         self.assertEqual(third['windows'][0]['window'], '5h')
         self.assertIsNone(third['windows'][0]['resets_at'])
+        self.assertEqual(third['plan_label'], 'Google Antigravity')
+
+        # Fallback for Ultra / Free / Enterprise tiers with custom bucket prefixes & daily/monthly windows.
+        ultra_payload = {
+            'status': 'SUCCESS',
+            'command': {
+                'data': {
+                    'groups': [
+                        {
+                            'name': 'Ultra Tier Pool',
+                            'buckets': [
+                                {'id': 'ultra-daily', 'window': 'daily', 'remaining_fraction': 0.92, 'reset_time': '2026-12-06T00:00:00Z'},
+                                {'id': 'ultra-monthly', 'window': 'monthly', 'remaining_fraction': 0.76, 'reset_time': '2027-01-01T00:00:00Z'},
+                            ],
+                        }
+                    ]
+                }
+            },
+        }
+        ultra = quota_from_usage(ultra_payload, 'gemini-4-hydrogen')
+        self.assertTrue(ultra['connected'])
+        self.assertEqual(ultra['remaining'], 76.0)
+        self.assertEqual([w['window'] for w in ultra['windows']], ['daily', 'monthly'])
+
+    def test_codex_all_subscription_plans_and_dynamic_windows(self):
+        self.assertEqual(CodexAdapter._format_plan_label('free'), 'ChatGPT Free')
+        self.assertEqual(CodexAdapter._format_plan_label('go'), 'ChatGPT Go')
+        self.assertEqual(CodexAdapter._format_plan_label('plus'), 'ChatGPT Plus')
+        self.assertEqual(CodexAdapter._format_plan_label('pro'), 'ChatGPT Pro')
+        self.assertEqual(CodexAdapter._format_plan_label('promax'), 'ChatGPT Pro Max')
+        self.assertEqual(CodexAdapter._format_plan_label('team'), 'ChatGPT Team')
+        self.assertEqual(CodexAdapter._format_plan_label('self_serve_business_usage_based'), 'ChatGPT Business')
+        self.assertEqual(CodexAdapter._format_plan_label('ent26'), 'ChatGPT Enterprise')
+        self.assertEqual(CodexAdapter._format_plan_label('edu_pro'), 'ChatGPT Edu Pro')
+        self.assertEqual(CodexAdapter._format_plan_label('unknown'), 'OpenAI Codex')
+
+        self.assertEqual(CodexAdapter._classify_window(60, 'primary'), '1h')
+        self.assertEqual(CodexAdapter._classify_window(300, 'primary'), '5h')
+        self.assertEqual(CodexAdapter._classify_window(1440, 'primary'), 'daily')
+        self.assertEqual(CodexAdapter._classify_window(10080, 'secondary'), 'weekly')
+        self.assertEqual(CodexAdapter._classify_window(43200, 'secondary'), 'monthly')
+        self.assertEqual(CodexAdapter._classify_window(720, 'primary'), '12h')
+        self.assertEqual(CodexAdapter._classify_window(4320, 'secondary'), '3d')
+        self.assertEqual(CodexAdapter._classify_window(45, 'primary'), '45m')
+        self.assertEqual(CodexAdapter._classify_window(None, 'primary'), 'primary')
 
     def test_antigravity_rejects_unverified_workspace_scope(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -453,6 +502,7 @@ class RuntimeAndMcpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, by_name)
             self.assertNotIn('isolate_git', by_name['codex_run'].input_schema.get('properties', {}))
             self.assertNotIn('mode', by_name['ui_save_config'].input_schema.get('properties', {}))
+            self.assertIn('language', by_name['ui_save_config'].input_schema.get('properties', {}))
             self.assertEqual(by_name['ui_get_transcript'].meta['ui']['visibility'], ['app'])
             self.assertEqual(by_name['ui_get_task'].meta['ui']['visibility'], ['app'])
             self.assertEqual(by_name['ui_open_path'].meta['ui']['visibility'], ['app'])
@@ -471,6 +521,10 @@ class RuntimeAndMcpTests(unittest.IsolatedAsyncioTestCase):
             read_res = await session.read_resource(PANEL_URI)
             html = read_res.contents[0].text
             self.assertIn('Codex 协作', html)
+            self.assertIn('btn-toggle-lang', html)
+            self.assertIn('Auto-Collab: On', html)
+            self.assertIn('Models & Settings', html)
+            self.assertIn('quota-info-note', html)
             self.assertIn('id="modal-root"', html)
             self.assertIn('[data-theme="dark"]', html)
             self.assertIn('md-file-link', html)

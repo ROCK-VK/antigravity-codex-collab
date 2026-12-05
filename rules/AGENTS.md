@@ -1,6 +1,6 @@
 # Codex 协作分工规则（强制执行）
 
-本插件用于在单 Google AI Pro 账号与 ChatGPT Plus（Codex）之间**直接在当前项目工作区**按**自适应模式**协同分工（不创建独立 Git 工作树）。总开关与模型参数以「Codex 协作」面板中的当前配置为准。
+本插件用于在 Google Antigravity（Free / Pro / Ultra 等全订阅）与 OpenAI Codex（Plus / Pro / Team / Enterprise 等全订阅）之间**直接在当前项目工作区**按**自适应模式**协同分工（不创建独立 Git 工作树）。总开关与模型参数以「Codex 协作」面板中的当前配置为准。
 
 ## 第一步：动手前必须先查 `codex_config`
 
